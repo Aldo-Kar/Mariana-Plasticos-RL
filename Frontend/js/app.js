@@ -1,6 +1,6 @@
 const API_BASE = window.location.hostname === 'localhost'
   ? 'http://localhost:8080/api'
-  : 'https://tu-app-en-render.onrender.com/api';
+  : 'https://mariana-plasticos-backend.onrender.com/api';
 let usuarioActual = null;
 let cache = {
   productos: [], categorias: [], inventario: [], movimientos: [],
