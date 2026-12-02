@@ -228,13 +228,13 @@ Respuesta típica:
 
 ## Cronograma
 
-| Fase | Fecha límite | Estado (nov 2026) |
+| Fase | Fecha límite | Estado (dic 2026) |
 |---|---|---|
 | Inicio | 18 ago 2026 | Completada |
 | Análisis y Diseño | 30 sep 2026 | Completada |
 | Construcción | 17 oct 2026 | Completada |
 | Validación y Pruebas | 20 nov 2026 | Completada |
-| Entrega final | 23 nov 2026 | Pendiente |
+| Entrega final | 01 dic 2026 | Completada |
 
 ---
 
