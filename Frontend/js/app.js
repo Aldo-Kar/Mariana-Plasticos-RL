@@ -1,6 +1,6 @@
-/** Mariana Plásticos — Interfaz conectada al backend Spring Boot / MySQL */
-
-const API_BASE = 'https://mariana-plasticos-backend.onrender.com/api';
+const API_BASE = window.location.hostname === 'localhost'
+  ? 'http://localhost:8080/api'
+  : 'https://tu-app-en-render.onrender.com/api';
 let usuarioActual = null;
 let cache = {
   productos: [], categorias: [], inventario: [], movimientos: [],
@@ -31,7 +31,95 @@ const byId = (arr, key, id) => arr.find(x => Number(x[key]) === Number(id));
 
 function showError(error) {
   console.error(error);
-  alert(`No se pudo completar la operación.\n${error.message || error}\n\nVerifica que Spring Boot esté ejecutándose y conectado a MySQL.`);
+  const mensaje = error.message || String(error);
+
+  // Detectar error de stock insuficiente
+  if (mensaje.toLowerCase().includes('stock insuficiente')) {
+    const match = mensaje.match(/Stock insuficiente para "([^"]+)"\. Disponible: (\d+), solicitado: (\d+)/i);
+
+    let titulo = 'Stock insuficiente';
+    let detalle = mensaje;
+
+    if (match) {
+      const [, producto, disponible, solicitado] = match;
+      detalle = `No hay existencias suficientes de <strong>${producto}</strong>.<br>
+                 Disponible: <strong>${disponible}</strong> · Solicitado: <strong>${solicitado}</strong>`;
+    }
+
+    mostrarToast(titulo, detalle, 'warning');
+    return;
+  }
+
+  // Otros errores
+  mostrarToast('No se pudo completar la operación', mensaje, 'error');
+}
+
+function mostrarToast(titulo, mensaje, tipo = 'error') {
+  // Eliminar toast anterior si existe
+  const anterior = document.getElementById('toast-sistema');
+  if (anterior) anterior.remove();
+
+  const colores = {
+    error:   { fondo: '#fef2f2', borde: '#ef4444', icono: '⚠️' },
+    warning: { fondo: '#fffbeb', borde: '#f59e0b', icono: '📦' },
+    success: { fondo: '#f0fdf4', borde: '#22c55e', icono: '✅' }
+  };
+  const c = colores[tipo] || colores.error;
+
+  const toast = document.createElement('div');
+  toast.id = 'toast-sistema';
+  toast.innerHTML = `
+    <div style="
+      position: fixed;
+      top: 24px;
+      right: 24px;
+      z-index: 99999;
+      max-width: 420px;
+      background: ${c.fondo};
+      border-left: 5px solid ${c.borde};
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+      padding: 16px 20px;
+      font-family: system-ui, -apple-system, sans-serif;
+      animation: slideIn 0.3s ease;
+    ">
+      <div style="display:flex; align-items:flex-start; gap:12px;">
+        <span style="font-size:22px; line-height:1;">${c.icono}</span>
+        <div style="flex:1;">
+          <div style="font-weight:600; font-size:15px; color:#1f2937; margin-bottom:4px;">
+            ${titulo}
+          </div>
+          <div style="font-size:14px; color:#4b5563; line-height:1.45;">
+            ${mensaje}
+          </div>
+        </div>
+        <button onclick="this.closest('#toast-sistema').remove()" 
+          style="background:none; border:none; font-size:18px; cursor:pointer; color:#9ca3af; padding:0 4px;">
+          ×
+        </button>
+      </div>
+    </div>
+  `;
+
+  // Animación
+  if (!document.getElementById('toast-animacion')) {
+    const style = document.createElement('style');
+    style.id = 'toast-animacion';
+    style.textContent = `
+      @keyframes slideIn {
+        from { transform: translateX(100%); opacity: 0; }
+        to   { transform: translateX(0); opacity: 1; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  document.body.appendChild(toast);
+
+  // Auto-cerrar después de 6 segundos
+  setTimeout(() => {
+    if (toast.parentNode) toast.remove();
+  }, 6000);
 }
 
 async function cargarDatos() {
@@ -438,7 +526,7 @@ async function renderMovimientos() {
             <td>${esc(nombreProd)}</td>
             <td>${esc(cant)}</td>
             <td>${esc(byId(usuarios, 'idUsuario', m.idUsuario)?.nombre || `Usuario #${m.idUsuario}`)}</td>
-            <td>${esc(m.observaciones || '—')}</td>
+            <td>${esc(m.observaciones || 'Sin observaciones')}</td>
             <td class="actions">
               ${botonEliminarAdmin(`eliminarMovimiento(${m.idMovimiento})`)}
             </td>
@@ -524,7 +612,7 @@ async function guardarMovimiento() {
       tipoMovimiento: tipo,
       idProducto: idProducto,
       cantidad: cantidad,
-      observaciones: obs || null
+      observaciones: obs || 'Sin observaciones'
     });
 
     // Actualizar inventario y stock del producto
@@ -572,7 +660,7 @@ async function renderPedidos() {
           <td>${date(p.fechaPedido)}</td>
           <td>${money(p.total)}</td>
           <td><span class="badge estado ${p.estado === 'Enviado' ? 'estado-enviado' : p.estado === 'Entregado' ? 'estado-entregado' : ''}">${esc(p.estado || '—')}</span></td>
-          <td>${esc(p.observaciones || '—')}</td>
+          <td>${esc(p.observaciones || 'Sin observaciones')}</td>
           <td class="actions">
             ${puedeAvanzar
               ? `<button class="btn-icon btn-success" title="IA: Pasar a ${siguienteEstado}" onclick="iaAvanzarPedido(${p.idPedido}, '${p.estado}', '${siguienteEstado}')">ENV</button>`
@@ -585,10 +673,45 @@ async function renderPedidos() {
     : '<tr><td colspan="7" style="text-align:center">No hay pedidos registrados</td></tr>';
 }
 
+  // ========== REGLAS DE PRECIOS ==========
+// 1 = Mayorista → SIEMPRE precio de mayoreo, cualquier cantidad
+// 2 = Menudista → precio mayoreo con 15+ unidades
+const CONFIG_PRECIOS = {
+    cantidadMinimaMayoreo: 15,
+    valorMayorista: ['1', 1],
+    valorMenudista: ['2', 2]
+};
+
+function calcularPrecioProducto(producto, cantidad, categoriaCliente) {
+    const cat = String(categoriaCliente).trim();
+    const esMayorista = CONFIG_PRECIOS.valorMayorista.includes(cat);
+    const cant = parseInt(cantidad) || 0;
+    const aplicaPorCantidad = cant >= CONFIG_PRECIOS.cantidadMinimaMayoreo;
+
+    let precioUnitario, tipoPrecio, motivo;
+
+    if (esMayorista) {
+        precioUnitario = producto.precioMayoreo;
+        tipoPrecio = 'MAYOREO';
+        motivo = 'Cliente Mayorista';
+    } 
+    else if (aplicaPorCantidad) {
+        precioUnitario = producto.precioMayoreo;
+        tipoPrecio = 'MAYOREO';
+        motivo = `${cant} unidades o más`;
+    } 
+    else {
+        precioUnitario = producto.precioUnitario;
+        tipoPrecio = 'NORMAL';
+        motivo = 'Menudista — menos de 15 unidades';
+    }
+
+    return { precioUnitario, total: precioUnitario * cant, tipoPrecio, motivo };
+}
 
 function opcionesProductosPedido() {
-  return `<option value="">Selecciona un producto</option>` + cache.productos
-    .map(x => `<option value="${x.idProducto}">${esc(x.nombre)} — ${money(x.precioUnitario)}</option>`).join('');
+    return `<option value="">Selecciona un producto</option>` + cache.productos
+        .map(x => `<option value="${x.idProducto}">${esc(x.nombre)} — ${money(x.precioUnitario)}</option>`).join('');
 }
 
 function agregarLineaPedido(idProducto = '', cantidad = 1) {
@@ -625,27 +748,42 @@ function agregarLineaPedido(idProducto = '', cantidad = 1) {
 }
 
 function actualizarTotalPedidoVista() {
-  // Obtener todas las filas del pedido
   const filas = [...document.querySelectorAll('#pedLineas .pedido-linea')];
-  
-  // Calcular suma de cada fila: precio × cantidad
-  const total = filas.reduce((suma, fila) => {
+  const idClienteSeleccionado = Number(document.getElementById('pedCliente')?.value);
+  const cliente = idClienteSeleccionado 
+      ? cache.clientes.find(c => Number(c.idCliente) === idClienteSeleccionado)
+      : null;
+  const categoriaCliente = cliente?.categoria || 2;
+
+  let totalGeneral = 0;
+
+  filas.forEach(fila => {
     const idProd = Number(fila.querySelector('.ped-linea-producto-id').value);
     const cantidad = Number(fila.querySelector('.ped-linea-cantidad').value) || 0;
-    
-    // Buscar el producto en caché para obtener su precio
     const producto = cache.productos.find(p => Number(p.idProducto) === idProd);
     
-    // Sumar solo si hay producto válido
-    return suma + (producto ? Number(producto.precioUnitario) * cantidad : 0);
-  }, 0);
+    if (producto && cantidad > 0) {
+      const res = calcularPrecioProducto(producto, cantidad, categoriaCliente);
+      totalGeneral += res.total;
+      
+      const infoFila = fila.querySelector('.info-precio-aplicado') || document.createElement('small');
+      if (!fila.querySelector('.info-precio-aplicado')) {
+        infoFila.className = 'info-precio-aplicado';
+        infoFila.style.cssText = 'display:block; font-size:11px; margin-top:2px;';
+        fila.appendChild(infoFila);
+      }
+      infoFila.textContent = `${res.tipoPrecio} — ${money(res.precioUnitario)} c/u · ${res.motivo}`;
+      infoFila.style.color = res.tipoPrecio.includes('MAYOREO') ? '#28a745' : '#6c757d';
+    }
+  });
 
-  // Mostrar formateado como moneda mexicana ($0.00)
   const elementoTotal = document.getElementById('pedTotalVista');
   if (elementoTotal) {
-    elementoTotal.value = money(total);
+    elementoTotal.value = money(totalGeneral);
   }
 }
+
+
 
 async function abrirModalPedido() {
   await cargarDatos();
@@ -703,6 +841,7 @@ async function abrirModalPedido() {
         inputBusqueda.value = c.nombre;
         inputIdCliente.value = c.idCliente;
         divResultados.innerHTML = '';
+        actualizarTotalPedidoVista();
       };
       divResultados.appendChild(opcion);
     });
@@ -726,11 +865,26 @@ async function guardarPedido() {
   const observaciones = document.getElementById('pedObservaciones').value.trim();
 
   // 2. Construir lista de productos
-  const productos = filas.map((fila, indice) => {
+const idClienteSeleccionado = Number(document.getElementById('pedCliente').value);
+const clienteSeleccionado = cache.clientes.find(c => Number(c.idCliente) === idClienteSeleccionado);
+const categoriaCliente = clienteSeleccionado?.categoria || 2; // Por defecto Menudista
+
+const productos = filas.map((fila, indice) => {
     const idProducto = Number(fila.querySelector('.ped-linea-producto-id').value);
     const cantidad = Number(fila.querySelector('.ped-linea-cantidad').value);
-    return { idProducto, cantidad, fila: indice + 1 };
-  });
+    
+    // Calcular precio según categoría del cliente
+    const producto = cache.productos.find(p => Number(p.idProducto) === idProducto);
+    let precioUnitario = 0;
+    
+    if (producto) {
+        const res = calcularPrecioProducto(producto, cantidad, categoriaCliente);
+        precioUnitario = res.precioUnitario;
+    }
+    
+    return { idProducto, cantidad, precioUnitario, fila: indice + 1 };
+});
+
 
   // 3. Validaciones
   if (!idCliente || isNaN(idCliente)) {
@@ -756,7 +910,7 @@ async function guardarPedido() {
     await post('/pedidos', {
       idCliente,
       estado,
-      observaciones: observaciones || null,
+      observaciones: observaciones || 'Sin observaciones',
       productos: productos.map(({ idProducto, cantidad }) => ({ idProducto, cantidad }))
     });
 
@@ -764,15 +918,13 @@ async function guardarPedido() {
     await cargarDatos();
     await renderPedidos();
     await renderDashboard();
-    alert('✅ Pedido guardado correctamente.');
+    alert('Pedido guardado correctamente.');
 
   } catch (error) {
     console.error('Error al guardar el pedido:', error);
     showError(error);
   }
 }
-
-
 
 async function imprimirReportePedido(id) {
   try {
@@ -908,7 +1060,7 @@ async function generarReporte() {
         <td>${esc(m.tipoMovimiento || '—')}</td>
         <td>${esc(p?.nombre || '—')}</td>
         <td>${m.cantidad ?? '—'}</td>
-        <td>${esc(m.observaciones || '—')}</td>
+        <td>${esc(m.observaciones || 'Sin observaciones')}</td>
       </tr>`;
     }).join('');
   }
@@ -943,7 +1095,7 @@ async function generarReporte() {
         <td>${date(p.fechaPedido)}</td>
         <td>${money(p.total)}</td>
         <td>${esc(p.estado || '—')}</td>
-        <td>${esc(p.observaciones || '—')}</td>
+        <td>${esc(p.observaciones || 'Sin observaciones')}</td>
       </tr>`;
     }).join('');
   }
@@ -1035,7 +1187,7 @@ async function generarReporteDelDia() {
       <td>${esc(m.tipoMovimiento || '—')}</td>
       <td>${esc(p?.nombre || '—')}</td>
       <td>${m.cantidad ?? '—'}</td>
-      <td>${esc(m.observaciones || '—')}</td>
+      <td>${esc(m.observaciones || 'Sin observaciones')}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="5" style="text-align:center">Sin movimientos hoy</td></tr>';
 
@@ -1251,8 +1403,11 @@ async function enviarMensaje() {
   box.innerHTML += `<div id="${esperandoId}" class="message bot"><em>Mariana IA está pensando...</em></div>`;
   box.scrollTop = box.scrollHeight;
 
-  const BASE_URL = "https://mariana-plasticos-backend.onrender.com/api";
-
+  // Detecta automáticamente si estás en local o en producción
+  const BASE_URL = window.location.hostname === 'localhost' 
+    ? "http://localhost:8080/api" 
+    : "https://mariana-plasticos-backend.onrender.com/api";
+    
   try {
     //  RUTA CORRECTA: /asistente/consultar
     const response = await fetch(`${BASE_URL}/asistente/consultar`, {
@@ -1520,3 +1675,4 @@ async function iaAvanzarPedido(idPedido, estadoActual, estadoSiguiente) {
     alert(`No se pudo actualizar el estado.\nVerifica que el servidor esté activo.`);
   }
 }
+

@@ -46,7 +46,7 @@ dist/
 .env.*.local
 application-local.properties
 application-secret.properties
-application.properties   #Protege tu configuración local
+# application.properties   #Protege tu configuración local
 *.mwb                    #Archivos de trabajo de MySQL Workbench
 
 # ===== Logs y temporales =====

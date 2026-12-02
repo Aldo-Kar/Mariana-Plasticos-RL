@@ -37,6 +37,11 @@ public class MovimientoController {
         if (movimiento.getFechaMovimiento() == null) {
             movimiento.setFechaMovimiento(LocalDateTime.now());
         }
+        if (movimiento.getObservaciones() == null || movimiento.getObservaciones().isBlank()) {
+            movimiento.setObservaciones("Sin observaciones");
+        } else {
+            movimiento.setObservaciones(movimiento.getObservaciones().trim());
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Movimiento registrado", movimientoRepository.save(movimiento)));
     }
